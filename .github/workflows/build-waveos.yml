@@ -1,0 +1,56 @@
+name: Inspect and build WaveOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'WaveOS-main.zip'
+      - '.github/workflows/build-waveos.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Unpack source archive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip
+          mkdir source
+          unzip -q WaveOS-main.zip -d source
+          echo "Archive contents:"
+          find source -maxdepth 4 -type f | sort | head -250
+          SKETCH="$(find source -name '*.ino' -print -quit)"
+          if [ -z "$SKETCH" ]; then
+            echo "No Arduino .ino sketch found in archive."
+            exit 1
+          fi
+          echo "SKETCH_DIR=$(dirname "$SKETCH")" >> "$GITHUB_ENV"
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 platform and libraries
+        run: |
+          arduino-cli config init
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.2
+          arduino-cli lib update-index
+          arduino-cli lib install M5Cardputer
+          arduino-cli lib install M5Unified
+          arduino-cli lib install M5GFX
+          arduino-cli lib install IRremote
+          arduino-cli lib install ESP8266Audio
+      - name: Compile original Cardputer ADV firmware (baseline diagnostic)
+        run: |
+          arduino-cli compile \
+            -b "esp32:esp32:m5stack_cardputer:FlashSize=8M,PartitionScheme=default_8MB,USBMode=hwcdc,CDCOnBoot=cdc" \
+            --output-dir "$GITHUB_WORKSPACE/build" "$SKETCH_DIR"
+      - name: Upload firmware and build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WaveOS-baseline-diagnostic
+          path: |
+            build/
+            source/
+          if-no-files-found: warn
